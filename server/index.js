@@ -36,28 +36,43 @@ app.get('/tags', async (req, res) => {
             return res.status(400).json({ error: 'URL manquante' });
         }
 
-        // On télécharge le code HTML de la page YouTube en se faisant passer pour un vrai navigateur
         const response = await axios.get(videoUrl, {
             headers: {
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'
+                // On simule un vrai navigateur récent pour éviter la page par défaut
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+                'Accept-Language': 'en-US,en;q=0.9',
             }
         });
 
         const html = response.data;
         let tags = [];
 
-        // Stratégie 1 : Chercher dans la balise meta keywords
-        const keywordMatch = html.match(/<meta name="keywords" content="([^"]*)">/);
+        // --- CHANGEMENT ICI : On cherche le JSON (les vrais tags) EN PREMIER ---
+        // Cette regex cherche le champ "keywords" dans la configuration JavaScript de YouTube
+        const jsonMatch = html.match(/"keywords":\[(.*?)\]/);
         
-        if (keywordMatch && keywordMatch[1]) {
-            tags = keywordMatch[1].split(',').map(tag => tag.trim());
-        } else {
-            // Stratégie 2 : Chercher dans le JSON caché de YouTube (plus robuste si la balise meta manque)
-            const keywordsMatch = html.match(/"keywords":\[(.*?)\]/);
-            if (keywordsMatch && keywordsMatch[1]) {
-                // Nettoyage un peu brut du JSON pour en faire un tableau JS
-                tags = JSON.parse(`[${keywordsMatch[1]}]`);
+        if (jsonMatch && jsonMatch[1]) {
+            // Si on trouve le JSON, on le nettoie et on l'utilise
+            try {
+                tags = JSON.parse(`[${jsonMatch[1]}]`);
+            } catch (e) {
+                console.log("Erreur parsing JSON tags");
             }
+        }
+
+        // Si le JSON n'a rien donné (ou tableau vide), ALORS on tente les meta tags en secours
+        if (!tags || tags.length === 0) {
+            const metaMatch = html.match(/<meta name="keywords" content="([^"]*)">/);
+            if (metaMatch && metaMatch[1]) {
+                tags = metaMatch[1].split(',').map(tag => tag.trim());
+            }
+        }
+
+        // Filtrer les tags génériques si jamais ils reviennent
+        const genericTags = ["video", "sharing", "camera phone", "video phone", "free", "upload"];
+        if (tags.length > 0 && tags.every(t => genericTags.includes(t))) {
+            // Si ce sont uniquement les tags génériques, on renvoie vide pour dire "pas de tags trouvés"
+            tags = [];
         }
 
         res.json({ tags: tags });
